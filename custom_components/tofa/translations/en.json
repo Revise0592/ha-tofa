@@ -122,6 +122,9 @@
     "key_not_allowed": {
       "message": "The tofa server does not allow this. Remote control needs a tofa account sign-in, and library scans need an admin account or a full-access key."
     },
+    "media_not_found": {
+      "message": "tofa has nothing to play for {media_id}."
+    },
     "no_stream": {
       "message": "Nothing is streaming on {name}."
     },

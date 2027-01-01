@@ -13,6 +13,9 @@ LIBRARY_ID = "0a0a0a0a-0000-4000-8000-000000000001"
 MEDIA_ID = "7d2b0000-0000-4000-8000-000000000001"
 FILE_ID = "4c1e0000-0000-4000-8000-000000000001"
 USER_ID = "a91f0000-0000-4000-8000-000000000001"
+SHOW_ID = "5e0a0000-0000-4000-8000-000000000001"
+SEASON_IDS = [f"5ea50000-0000-4000-8000-00000000000{n}" for n in range(3)]
+EPISODE_IDS = [f"e9150000-0000-4000-8000-00000000000{n}" for n in range(5)]
 NOW = "2027-01-01T12:00:00Z"
 
 
@@ -77,6 +80,86 @@ def playing(**extra: Any) -> dict[str, Any]:
     }
 
 
+def summary(
+    media_id: str, title: str, media_type: str = "movie", **extra: Any
+) -> dict[str, Any]:
+    """Return an entry of a list of titles."""
+    empty = (
+        "overview rating imdb_rating rotten_tomatoes_score metacritic_score "
+        "rotten_tomatoes_audience_score metacritic_user_score tmdb_id "
+        "backdrop_path backdrop_thumb logo_path runtime_minutes"
+    )
+    return {
+        **dict.fromkeys(empty.split()),
+        "id": media_id,
+        "media_type": media_type,
+        "title": title,
+        "release_date": "1999-03-31",
+        "poster_path": "images/posters/a.jpg",
+        "genres": [],
+        "available": True,
+        **extra,
+    }
+
+
+def started(**extra: Any) -> dict[str, Any]:
+    """Return an entry of "Continue watching"."""
+    return {
+        "media_file_id": FILE_ID,
+        "media_id": SHOW_ID,
+        "episode_id": EPISODE_IDS[1],
+        "title": "The Expanse",
+        "season_number": 2,
+        "episode_number": 4,
+        "episode_title": "Godspeed",
+        "position_ms": 60_000,
+        "poster_path": "images/posters/a.jpg",
+        "kind": "resume",
+        "genres": [],
+        **extra,
+    }
+
+
+def episode(number: int, available: bool = True, **extra: Any) -> dict[str, Any]:
+    """Return an episode. Only what the integration reads of its file is there."""
+    return {
+        "id": EPISODE_IDS[number],
+        "season_id": SEASON_IDS[1],
+        "episode_number": number,
+        "title": f"Part {number}",
+        "metadata_unmatched": False,
+        "metadata_verified": False,
+        "quickview_ready": False,
+        "files": [{"available": available}],
+        **extra,
+    }
+
+
+def show(**extra: Any) -> dict[str, Any]:
+    """Return a show with specials, one season, and a season without files."""
+
+    def season(number: int, episodes: list[dict]) -> dict[str, Any]:
+        return {
+            "id": SEASON_IDS[number],
+            "media_id": SHOW_ID,
+            "season_number": number,
+            "episodes": episodes,
+        }
+
+    return {
+        "id": SHOW_ID,
+        "title": "The Expanse",
+        "media_type": "tv",
+        "poster_path": "images/posters/a.jpg",
+        "seasons": [
+            season(0, [episode(0)]),
+            season(1, [episode(1), episode(2, title=None), episode(3, False)]),
+            season(2, [episode(4, False)]),
+        ],
+        **extra,
+    }
+
+
 class FakeTofa:
     """State and request log of the fake server."""
 
@@ -98,6 +181,7 @@ class FakeTofa:
         self.forbidden: set[str] = set()
         self.command_state = "applied"
         self.requests: list[tuple[str, str, Any]] = []
+        self.queries: list[dict[str, str]] = []
         self.sockets: list[web.WebSocketResponse] = []
         self.snapshot_gate: asyncio.Event | None = None
         self.snapshot_started = asyncio.Event()
@@ -126,6 +210,15 @@ class FakeTofa:
                 },
             }
         ]
+        self.titles = [
+            summary(MEDIA_ID, "The Matrix", sort_title="matrix"),
+            summary(SHOW_ID, "The Expanse", "tv", sort_title="expanse"),
+            summary(FILE_ID, "Zodiac", poster_path=None),
+        ]
+        self.show = show()
+        self.started = [started()]
+        self.page_size = 2
+        self.image_tokens = 0
         self.update = {
             "state": "update_available",
             "version": "0.16.1",
@@ -148,6 +241,23 @@ class FakeTofa:
                 }
                 for item in self.sessions
             ]
+        }
+
+    def media_page(self, query) -> dict:
+        """Return a page of titles. Like many servers, it caps the page size."""
+        found = [
+            item
+            for item in self.titles
+            if query.get("q", "").lower() in item["title"].lower()
+        ]
+        size = min(int(query["per_page"]), self.page_size)
+        page = int(query.get("page", 1))
+        return {
+            "items": found[(page - 1) * size : page * size],
+            "page": page,
+            "per_page": size,
+            "total": len(found),
+            "total_pages": -(-len(found) // size),
         }
 
     @staticmethod
@@ -190,6 +300,7 @@ class FakeTofa:
             return await self._socket(request)
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, path, body))
+        self.queries.append(dict(request.query))
         if path == "auth/status":
             return web.json_response(
                 {
@@ -229,7 +340,14 @@ class FakeTofa:
                 return web.json_response(self.libraries)
             case "GET", ["remote", "status"]:
                 return web.json_response({"devices": self.remotes})
+            case "GET", ["media"]:
+                return web.json_response(self.media_page(request.query))
+            case "GET", ["media", media_id] if media_id == SHOW_ID:
+                return web.json_response(self.show)
+            case "GET", ["users", "me", "continue"]:
+                return web.json_response(self.started)
             case "GET", ["auth", "image-token"]:
+                self.image_tokens += 1
                 return web.json_response({"token": "imagetoken", "expires_in": 3600})
             case "POST", ["libraries", _, "scan"]:
                 return web.json_response({"status": "started"})

@@ -201,7 +201,9 @@ async def test_remote_controls(hass, tofa, entry) -> None:
     tofa.remotes = [remote()]
     await setup(hass, entry, tofa)
     assert hass.states.get(WEB).state == "idle"
-    assert features(hass, WEB) == Feature.PLAY_MEDIA
+    assert features(hass, WEB) == (
+        Feature.PLAY_MEDIA | Feature.BROWSE_MEDIA | Feature.SEARCH_MEDIA
+    )
     with pytest.raises(ServiceValidationError):
         await act(hass, "tofa", "stop_stream", WEB)
 

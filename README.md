@@ -1,16 +1,22 @@
+<img src="custom_components/tofa/brand/icon.png" alt="" width="96">
+
 # tofa for Home Assistant
 
 Connects Home Assistant to your [tofa](https://tofa.tv) media server. Updates arrive
 over tofa's live events socket, so players change state right away.
 
 This is an early version. It has been tested against a simulated server built from
-the tofa 0.16.0 API reference, and monitoring has been tested on a real 0.16.0 server.
+the tofa 0.16.0 API reference. Monitoring, pause, resume and seek have also been
+tested on a real 0.16.0 server with tofa's web player.
 
 ## What you get
 
 - **A media player for each device** that streams from your server, for every user.
   Stop works on all of them. Pause, seek, volume, next and previous episode, and
   play media appear only when the tofa app on that device supports them.
+- **Media browsing and search** of your libraries, with posters. Pick a film or episode
+  and it plays on that device. A show or season plays its next episode. This needs a
+  tofa account sign-in and an app that can be told what to play.
 - **Sensors** for active streams, transcodes, CPU, memory, GPU, the fullest disk, and
   the number of items and size of each library.
 - **A scan button** for each library.
@@ -60,8 +66,9 @@ data:
   message: Bedtime
 ```
 
-Play a title by its tofa id. For an episode, give the show's id and add
-`extra: { episode_id: ... }` under `data`.
+Play a title by its tofa id. Use `movie` for a film, or `tvshow` for the next episode of
+a show. For one episode, use `episode` and the id `<show id>/<episode id>`. The media
+picker in the automation editor fills these in for you.
 
 ```yaml
 action: media_player.play_media
@@ -72,6 +79,16 @@ data:
     media_content_type: movie
     media_content_id: 7d2b0000-0000-4000-8000-000000000001
 ```
+
+## Good to know
+
+- **Continue watching** and the libraries you see are those of the account you signed in
+  with, whoever uses the player.
+- The list of a library stops at 2000 titles. Search finds the others.
+- Episodes show the poster of their show. tofa's API reference does not say how to get
+  episode pictures.
+
+The logo belongs to tofa and is used with permission.
 
 ## Develop
 

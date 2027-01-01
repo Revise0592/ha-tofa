@@ -1,5 +1,6 @@
 """Small async client for the tofa server API."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 import time
@@ -16,6 +17,9 @@ SOCKET_HEARTBEAT = 30
 SOCKET_AUTH_TIMEOUT = 10
 # Fetch a new image token this long before the old one runs out.
 TOKEN_MARGIN = 60
+# Titles to ask for at a time, and to list at most.
+PAGE_SIZE = 200
+MAX_TITLES = 2000
 
 
 class TofaError(Exception):
@@ -68,6 +72,7 @@ class TofaClient:
         self._base = URL(url)
         self._token = token
         self._image_token: str | None = None
+        self._image_token_lock = asyncio.Lock()
         self._image_token_expires = 0.0
 
     @property
@@ -160,6 +165,41 @@ class TofaClient:
             "GET", "libraries", params={"stats": "true", "all": "true"}
         )
 
+    async def visible_libraries(self) -> list[dict[str, Any]]:
+        """Return the libraries that the signed-in user sees in tofa."""
+        return await self._request("GET", "libraries")
+
+    async def titles(
+        self,
+        library_id: str | None = None,
+        query: str | None = None,
+        limit: int = MAX_TITLES,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Return films and shows that can be played, and how many there are."""
+        params = {"available_only": "true", "per_page": str(min(limit, PAGE_SIZE))}
+        if library_id:
+            params["library_id"] = library_id
+        if query:
+            params["q"] = query
+        titles: dict[str, dict[str, Any]] = {}
+        while True:
+            data = await self._request("GET", "media", params=params)
+            before = len(titles)
+            titles.update((item["id"], item) for item in data["items"])
+            # The server may use smaller pages than we ask for. Stop when a page
+            # brings nothing new, in case the library changes meanwhile.
+            if len(titles) in (before, data["total"]) or len(titles) >= limit:
+                return list(titles.values())[:limit], data["total"]
+            params["page"] = str(data["page"] + 1)
+
+    async def title(self, media_id: str) -> dict[str, Any]:
+        """Return a film or show, with its seasons and episodes."""
+        return await self._request("GET", "media", media_id)
+
+    async def continue_watching(self) -> list[dict[str, Any]]:
+        """Return what the signed-in user started, and the next episodes."""
+        return await self._request("GET", "users", "me", "continue")
+
     async def scan_library(self, library_id: str) -> None:
         """Start a full scan of a library."""
         await self._request("POST", "libraries", library_id, "scan")
@@ -198,20 +238,22 @@ class TofaClient:
             "DELETE", "system", "playback", "sessions", session_id, **kwargs
         )
 
-    async def poster(self, media_id: str) -> tuple[bytes, str] | None:
+    async def poster(self, media_id: str, width: int = 600) -> tuple[bytes, str] | None:
         """Return a title's poster, or None when it has none."""
-        now = time.monotonic()
-        if self._image_token is None or now >= self._image_token_expires:
-            data = await self._request("GET", "auth", "image-token")
-            self._image_token = data["token"]
-            self._image_token_expires = now + data["expires_in"] - TOKEN_MARGIN
+        # A page of the media browser asks for many posters at once.
+        async with self._image_token_lock:
+            now = time.monotonic()
+            if self._image_token is None or now >= self._image_token_expires:
+                data = await self._request("GET", "auth", "image-token")
+                self._image_token = data["token"]
+                self._image_token_expires = now + data["expires_in"] - TOKEN_MARGIN
         url = self._base.joinpath("api", "v1", "artwork", media_id, "poster")
         try:
             # The server redirects to the picture, possibly on another host, so the
             # short-lived image token is sent here and never the main one.
             async with self._session.get(
                 url,
-                params={"st": self._image_token, "w": "600"},
+                params={"st": self._image_token, "w": str(width)},
                 timeout=REQUEST_TIMEOUT,
             ) as response:
                 if response.status in (401, 403):
