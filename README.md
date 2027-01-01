@@ -1,31 +1,51 @@
-<img src="custom_components/tofa/brand/icon.png" alt="" width="96">
+<p align="center">
+  <img src="custom_components/tofa/brand/icon.png" alt="tofa logo" width="128">
+</p>
 
-# tofa for Home Assistant
+<h1 align="center">tofa for Home Assistant</h1>
 
-Connects Home Assistant to your [tofa](https://tofa.tv) media server. Updates arrive
-over tofa's live events socket, so players change state right away.
+<p align="center">
+  See, control and browse your <a href="https://tofa.tv">tofa</a> media server from Home Assistant.
+</p>
 
-This is an early version. It has been tested against a simulated server built from
-the tofa 0.16.0 API reference. Monitoring, pause, resume, seek, browsing, search and
-playing a title have also been tested on a real 0.16.0 server with tofa's web player.
+<p align="center">
+  <a href="https://github.com/Revise0592/ha-tofa/releases"><img src="https://img.shields.io/github/v/release/Revise0592/ha-tofa" alt="Latest release"></a>
+  <a href="https://github.com/Revise0592/ha-tofa/actions/workflows/ci.yml"><img src="https://github.com/Revise0592/ha-tofa/actions/workflows/ci.yml/badge.svg?branch=main" alt="Checks"></a>
+</p>
 
-## What you get
+> [!IMPORTANT]
+> **This is an unofficial community project.** It is not made, endorsed or supported by
+> tofa, and its author is not affiliated with tofa.
+>
+> Please report problems with this integration
+> [here on GitHub](https://github.com/Revise0592/ha-tofa/issues), **not to tofa**.
 
-- **A media player for each device** that streams from your server, for every user.
-  Stop works on all of them. Pause, seek, volume, next and previous episode, and
-  play media appear only when the tofa app on that device supports them.
-- **Media browsing and search** of your libraries, with posters. Pick a film or episode
-  and it plays on that device. A show or season plays its next episode. This needs a
-  tofa account sign-in and an app that can be told what to play.
-- **Sensors** for active streams, transcodes, CPU, memory, GPU, the fullest disk, and
-  the number of items and size of each library.
+## Features
+
+- **A media player for each device** that streams from your server, for every user, with
+  the title, poster and position. Stop works on all of them. Pause, seek, volume, next
+  and previous episode appear when the tofa app on that device supports them.
+- **Media browsing and search** of your libraries, with pictures. Pick a film or episode
+  and it plays on that device. A show or season plays its next episode, and **Continue
+  watching** picks up where you stopped.
+- **Server sensors** for active streams, transcodes, CPU, memory, GPU, the fullest disk,
+  and the number of items and size of each library.
 - **A scan button** for each library.
-- **An update entity** that shows new server versions. It cannot install them.
+- **An update entity** that shows new tofa server versions. It cannot install them.
 - **The `tofa.stop_stream` action**, which ends a stream with a note for the viewer.
 
-## Install
+Changes arrive over tofa's live events, so players update right away.
 
-You need Home Assistant 2026.10 or later.
+## Requirements
+
+- Home Assistant 2026.10 or later
+- A tofa server that Home Assistant can reach directly, such as on your home network
+- A tofa account that is an admin of the server, or an API key from an admin
+
+This is an early version. It was built for tofa 0.16.0, and has been used with that
+version and tofa's web player. Other apps, such as those on TVs, are less tested.
+
+## Install
 
 1. In the Marketplace (HACS before Home Assistant 2026.11), add
    `https://github.com/Revise0592/ha-tofa` as a custom repository of type
@@ -35,7 +55,7 @@ You need Home Assistant 2026.10 or later.
 4. Choose how to sign in, and enter the server's direct address, such as
    `http://192.168.1.50:33333`.
 
-### Ways to sign in
+## Ways to sign in
 
 | Sign in with | Works |
 |---|---|
@@ -80,22 +100,50 @@ data:
     media_content_id: 7d2b0000-0000-4000-8000-000000000001
 ```
 
-## Good to know
+## Limits and troubleshooting
 
-- **Continue watching** and the libraries you see are those of the account you signed in
-  with, whoever uses the player.
-- The list of a library stops at 2000 titles. Search finds the others.
-- Seasons and episodes show their own picture when your server has one, and otherwise
-  the poster of their show.
-- When an app refuses a command, Home Assistant shows the reason. A browser, for
-  example, may not start playing until you have clicked on its page.
-- tofa's web player can only be controlled while its tab is visible. Behind another tab
-  it shows as off, unless it is streaming, and then you can only stop it. If it stays
-  off while you can see it, reload the page.
+**A browser shows as off.** tofa's web player can only be controlled while its tab is
+visible. Behind another tab it shows as off, unless it is streaming, and then you can
+only stop it. If it stays off while you can see it, reload the page.
 
-The logo belongs to tofa and is used with permission.
+**A title opens but does not play.** Browsers may block playback until you have clicked
+on the page. Click it once, then press play again. When an app refuses a command, Home
+Assistant shows the reason.
 
-## Develop
+**Continue watching is not mine.** It belongs to the account you signed in with, whoever
+uses the player. The same goes for the libraries you see.
+
+**A title is missing from a library.** The list stops at 2000 titles. Search finds the
+others.
+
+**An episode shows the poster of its show.** Your server has no picture for it.
+
+## Get help
+
+[Open an issue](https://github.com/Revise0592/ha-tofa/issues) for bugs, questions and
+ideas about this integration. Include your Home Assistant, tofa and integration
+versions, and what you expected to happen.
+
+For a bug, attach the diagnostics: open the integration in Home Assistant and choose
+**Download diagnostics** from its menu. They leave out your sign-in, API key, server
+address and usernames, but contain titles, device names and library names. Read the file
+before you post it, because issues are public.
+
+Please do not contact tofa about this integration. They did not make it and cannot help
+with it. If something also goes wrong in tofa's own apps, without Home Assistant, then
+it is one for tofa.
+
+## Disclaimer
+
+This is an independent project. It is not affiliated with, endorsed by, sponsored by or
+supported by tofa. The tofa name and logo belong to their owner. The logo is used with
+permission, which does not mean that tofa endorses this project.
+
+The integration is provided as is, without warranty of any kind. You use it at your own
+risk. It can stop streams and start library scans, and it stores a sign-in or API key
+for your server in Home Assistant.
+
+## Development
 
 ```bash
 uv venv --python 3.14 .venv
