@@ -1,0 +1,6 @@
+jsonschema
+pytest-homeassistant-custom-component
+ruff
+pytest-xdist
+# The test plugin patches this exact version. Keep in step with Home Assistant.
+habluetooth==7.1.2

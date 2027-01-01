@@ -1,0 +1,10 @@
+stop_stream:
+  target:
+    entity:
+      integration: tofa
+      domain: media_player
+  fields:
+    message:
+      example: Server restarting, back in 5 minutes
+      selector:
+        text:

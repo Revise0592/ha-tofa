@@ -1,0 +1,338 @@
+"""Tests for a running tofa entry."""
+
+import asyncio
+import json
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+import pytest
+
+from custom_components.tofa.const import (
+    PLAYBACK_INTERVAL_POLL,
+    PLAYBACK_INTERVAL_PUSH,
+)
+from custom_components.tofa.diagnostics import async_get_config_entry_diagnostics
+from homeassistant.components.media_player import (
+    MediaPlayerEntityFeature as Feature,
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+
+from .fake_server import KEY, LIBRARY_ID, MEDIA_ID, USER_ID, playing, remote, session
+
+TV = "media_player.living_room_tv"
+WEB = "media_player.office_browser"
+
+
+async def wait_for(check) -> None:
+    """Wait for something that travels over the socket."""
+    async with asyncio.timeout(5):
+        while not check():
+            await asyncio.sleep(0.01)
+
+
+async def setup(hass, entry, tofa) -> None:
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await wait_for(lambda: tofa.sockets)
+
+
+async def act(hass, domain, service, entity_id, **data) -> None:
+    await hass.services.async_call(
+        domain, service, {"entity_id": entity_id, **data}, blocking=True
+    )
+
+
+def features(hass, entity_id) -> Feature:
+    return Feature(hass.states.get(entity_id).attributes["supported_features"])
+
+
+def started(session_id="s1", device_id="tv") -> dict:
+    return {
+        "type": "StreamStarted",
+        "session_id": session_id,
+        "device_id": device_id,
+        "media_title": "The Expanse S02E04",
+        "play_method": "Transcode",
+        "user_id": USER_ID,
+        "username": "sam",
+    }
+
+
+@pytest.mark.parametrize(
+    ("schema", "make"),
+    [
+        ("PlaybackSessionInfo", lambda t: session()),
+        ("RcDeviceStatus", lambda t: remote(player=playing())),
+        ("RcCommandRecord", lambda t: t.record("web", "pause")),
+        ("SystemInfo", lambda t: t.info),
+        ("LibraryResponse", lambda t: t.libraries[0]),
+        ("UpdateStatusResponse", lambda t: t.update),
+        ("MetricSample", lambda t: t.metrics()["history"][0]),
+        ("DiskUsage", lambda t: t.metrics()["disks"][0]),
+    ],
+)
+async def test_fake_matches_spec(tofa, schema, make) -> None:
+    """The fake server is only worth something if it answers like the real one."""
+    path = Path(__file__).parent.parent / "docs" / "api-spec.json"
+    spec = json.loads(path.read_text())
+    Draft202012Validator(
+        {"$ref": f"#/components/schemas/{schema}", "components": spec["components"]}
+    ).validate(make(tofa))
+
+
+async def test_sent_messages_match_spec(hass, tofa, entry) -> None:
+    tofa.remotes = [remote(player=playing())]
+    await setup(hass, entry, tofa)
+    await act(hass, "media_player", "media_seek", WEB, seek_position=90)
+    path = Path(__file__).parent.parent / "docs" / "api-spec.json"
+    spec = json.loads(path.read_text())
+    Draft202012Validator(
+        {
+            "$ref": "#/components/schemas/RcCommandRequest",
+            "components": spec["components"],
+        }
+    ).validate(tofa.requests[-1][2])
+
+
+async def test_server_entities(hass, tofa, entry) -> None:
+    await setup(hass, entry, tofa)
+
+    def value(entity_id):
+        return float(hass.states.get(entity_id).state)
+
+    assert value("sensor.home_active_streams") == 0
+    assert value("sensor.home_cpu_usage") == 42
+    assert value("sensor.home_memory_usage") == 25
+    assert value("sensor.home_fullest_disk_usage") == 80
+    assert value("sensor.home_movies_items") == 10
+    assert value("sensor.home_movies_size") == 5
+    assert hass.states.get("sensor.home_gpu_usage") is None
+    update = hass.states.get("update.home_firmware")
+    assert update.state == "on"
+    assert update.attributes["latest_version"] == "0.16.1"
+
+    await act(hass, "button", "press", "button.home_scan_movies")
+    assert tofa.requests[-1][:2] == ("POST", f"libraries/{LIBRARY_ID}/scan")
+
+
+async def test_stream_lifecycle(hass, tofa, entry) -> None:
+    await setup(hass, entry, tofa)
+    tofa.sessions = [session()]
+    await tofa.push(started())
+    await wait_for(lambda: hass.states.get(TV))
+    state = hass.states.get(TV)
+    assert state.state == "playing"
+    assert state.attributes["media_title"] == "The Expanse S02E04"
+    assert state.attributes["user"] == "sam"
+    assert hass.states.get("sensor.home_transcodes").state == "1"
+    assert features(hass, TV) == Feature.STOP
+
+    await wait_for(lambda: hass.states.get(TV).attributes.get("media_duration"))
+    await tofa.push(
+        {
+            "type": "StreamProgress",
+            "session_id": "s1",
+            "is_paused": True,
+            "position_ms": 90_000,
+            "device_id": None,
+        },
+        {"type": "SomethingNew"},
+    )
+    await wait_for(lambda: hass.states.get(TV).state == "paused")
+    assert hass.states.get(TV).attributes["media_position"] == 90
+
+    tofa.sessions = []
+    await tofa.push({"type": "StreamStopped", "session_id": "s1"})
+    await wait_for(lambda: hass.states.get(TV).state == "off")
+    assert hass.states.get("sensor.home_active_streams").state == "0"
+
+    # The player survives a restart, although the server does not know it now.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(TV).state == "off"
+    assert hass.states.get(TV).name == "Living Room TV"
+
+
+async def test_event_during_snapshot_wins(hass, tofa, entry) -> None:
+    """A stream that stops while we fetch must not come back with the answer."""
+    tofa.sessions = [session()]
+    await setup(hass, entry, tofa)
+    coordinator = entry.runtime_data.playback
+    await wait_for(lambda: coordinator.remote_push)
+    tofa.snapshot_gate = asyncio.Event()
+    tofa.snapshot_started.clear()
+    refresh = hass.async_create_task(coordinator.async_refresh())
+    await asyncio.wait_for(tofa.snapshot_started.wait(), 5)
+    await tofa.push({"type": "StreamStopped", "session_id": "s1"})
+    await wait_for(lambda: not coordinator.data.sessions)
+    tofa.snapshot_gate.set()
+    await refresh
+    assert not coordinator.data.sessions
+
+
+async def test_session_controls(hass, tofa, entry) -> None:
+    tofa.sessions = [session()]
+    tofa.can_pause = {"s1"}
+    await setup(hass, entry, tofa)
+    assert features(hass, TV) == Feature.STOP | Feature.PLAY | Feature.PAUSE
+    await act(hass, "media_player", "media_pause", TV)
+    assert tofa.requests[-1][:2] == ("POST", "system/playback/sessions/s1/pause")
+    await act(hass, "tofa", "stop_stream", TV, message="Bedtime")
+    assert tofa.requests[-1] == (
+        "DELETE",
+        "system/playback/sessions/s1",
+        {"message": "Bedtime"},
+    )
+
+
+async def test_remote_controls(hass, tofa, entry) -> None:
+    tofa.remotes = [remote()]
+    await setup(hass, entry, tofa)
+    assert hass.states.get(WEB).state == "idle"
+    assert features(hass, WEB) == Feature.PLAY_MEDIA
+    with pytest.raises(ServiceValidationError):
+        await act(hass, "tofa", "stop_stream", WEB)
+
+    await act(
+        hass,
+        "media_player",
+        "play_media",
+        WEB,
+        media={"media_content_type": "movie", "media_content_id": MEDIA_ID},
+    )
+    assert tofa.requests[-1][2]["command"] == {
+        "action": "play_item",
+        "media_id": MEDIA_ID,
+    }
+
+    await tofa.push(
+        {
+            "type": "rc_status",
+            "device_id": "web",
+            "status": remote(player=playing()),
+        }
+    )
+    await wait_for(lambda: hass.states.get(WEB).state == "playing")
+    state = hass.states.get(WEB)
+    assert state.attributes["media_title"] == "Dune"
+    assert state.attributes["media_position"] == 120
+    assert state.attributes["volume_level"] == 0.5
+    assert Feature.PLAY not in features(hass, WEB)
+
+    await act(hass, "media_player", "media_seek", WEB, seek_position=90)
+    assert tofa.requests[-1][2]["command"] == {
+        "action": "seek",
+        "position_ticks": 900_000_000,
+    }
+    tofa.command_state = "failed"
+    with pytest.raises(HomeAssistantError, match="Player is busy"):
+        await act(hass, "media_player", "media_pause", WEB)
+
+    await tofa.push({"type": "rc_device_offline", "device_id": "web"})
+    await wait_for(lambda: hass.states.get(WEB).state == "off")
+
+
+async def test_key_without_rights(hass, tofa, entry) -> None:
+    tofa.remotes = [remote(player=playing())]
+    tofa.forbidden = {"remote/devices/web/commands", "system/playback/sessions"}
+    tofa.sessions = [session()]
+    tofa.allow_subscribe = False
+    await setup(hass, entry, tofa)
+    # Now-playing alone still counts streams, but cannot tell devices apart.
+    assert hass.states.get("sensor.home_active_streams").state == "1"
+    assert hass.states.get(TV) is None
+    with pytest.raises(HomeAssistantError) as err:
+        await act(hass, "media_player", "media_pause", WEB)
+    assert err.value.translation_key == "key_not_allowed"
+
+
+@pytest.mark.parametrize(
+    ("allowed", "interval"),
+    [(True, PLAYBACK_INTERVAL_PUSH), (False, PLAYBACK_INTERVAL_POLL)],
+)
+async def test_polls_only_without_push(hass, tofa, entry, allowed, interval) -> None:
+    tofa.allow_subscribe = allowed
+    await setup(hass, entry, tofa)
+    coordinator = entry.runtime_data.playback
+    if allowed:
+        await wait_for(lambda: coordinator.remote_push)
+    else:
+        await wait_for(lambda: not coordinator._subscribe_remote)
+    assert coordinator.update_interval == interval
+
+
+async def test_reconnects(hass, tofa, entry) -> None:
+    await setup(hass, entry, tofa)
+    coordinator = entry.runtime_data.playback
+    await wait_for(lambda: coordinator.remote_push)
+    tofa.sessions = [session()]
+    await tofa.sockets[0].close()
+    await wait_for(lambda: not coordinator.connected)
+    assert coordinator.update_interval == PLAYBACK_INTERVAL_POLL
+    await wait_for(lambda: coordinator.connected)
+    await wait_for(lambda: hass.states.get(TV))
+
+
+async def test_reconnects_when_server_goes_silent(
+    hass, tofa, entry, monkeypatch
+) -> None:
+    monkeypatch.setattr("custom_components.tofa.api.SOCKET_HEARTBEAT", 0.2)
+    tofa.answer_pings = False
+    await setup(hass, entry, tofa)
+    coordinator = entry.runtime_data.playback
+    await wait_for(lambda: coordinator.connected)
+    await wait_for(lambda: not coordinator.connected)
+    tofa.answer_pings = True
+    await wait_for(lambda: coordinator.connected)
+
+
+async def test_revoked_key(hass, tofa, entry) -> None:
+    await setup(hass, entry, tofa)
+    tofa.key = "tofa_other"
+    await tofa.sockets[0].close()
+    await wait_for(lambda: hass.config_entries.flow.async_progress())
+    (flow,) = hass.config_entries.flow.async_progress()
+    assert flow["context"]["source"] == "reauth"
+
+
+async def test_poster(hass, tofa, entry) -> None:
+    tofa.sessions = [session()]
+    await setup(hass, entry, tofa)
+    picture = hass.states.get(TV).attributes["entity_picture"]
+    assert picture.startswith("/api/media_player_proxy/")
+    assert await entry.runtime_data.client.poster(MEDIA_ID) == (
+        b"poster",
+        "image/webp",
+    )
+
+
+async def test_remove_device(hass, tofa, entry) -> None:
+    from custom_components.tofa import async_remove_config_entry_device
+
+    tofa.sessions = [session()]
+    await setup(hass, entry, tofa)
+    registry = dr.async_get(hass)
+    devices = {
+        device.name: device
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    tv = devices["Living Room TV"]
+    assert tv.via_device_id == devices["Home"].id
+    assert not await async_remove_config_entry_device(hass, entry, devices["Home"])
+    assert not await async_remove_config_entry_device(hass, entry, tv)
+    await tofa.push({"type": "StreamStopped", "session_id": "s1"})
+    await wait_for(lambda: hass.states.get(TV).state == "off")
+    assert await async_remove_config_entry_device(hass, entry, tv)
+
+
+async def test_diagnostics_and_unload(hass, tofa, entry) -> None:
+    tofa.sessions = [session(client_ip="203.0.113.9")]
+    await setup(hass, entry, tofa)
+    text = json.dumps(await async_get_config_entry_diagnostics(hass, entry))
+    for secret in (KEY, tofa.url, "203.0.113.9", "sam", USER_ID):
+        assert f'"{secret}"' not in text
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await wait_for(lambda: not tofa.sockets)
+    assert entry.state is ConfigEntryState.NOT_LOADED

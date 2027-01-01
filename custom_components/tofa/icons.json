@@ -1,0 +1,20 @@
+{
+  "entity": {
+    "button": {
+      "scan_library": { "default": "mdi:folder-search" }
+    },
+    "sensor": {
+      "active_streams": { "default": "mdi:play-network" },
+      "cpu": { "default": "mdi:cpu-64-bit" },
+      "fullest_disk": { "default": "mdi:harddisk" },
+      "gpu": { "default": "mdi:expansion-card" },
+      "library_items": { "default": "mdi:filmstrip-box-multiple" },
+      "library_size": { "default": "mdi:database" },
+      "memory": { "default": "mdi:memory" },
+      "transcodes": { "default": "mdi:cog-transfer" }
+    }
+  },
+  "services": {
+    "stop_stream": { "service": "mdi:stop-circle" }
+  }
+}

@@ -1,0 +1,50 @@
+"""Diagnostics for the tofa integration."""
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.core import HomeAssistant
+
+from .coordinator import POSITION_AT, TofaConfigEntry
+
+TO_REDACT = {
+    CONF_API_KEY,
+    CONF_URL,
+    "avatar_image_url",
+    "avatar_ref",
+    "client_ip",
+    "display_name",
+    "path",
+    "paths",
+    "profile_id",
+    "profile_name",
+    "relay_endpoint",
+    "roots",
+    "server_id",
+    "stream_dir",
+    "user_id",
+    "username",
+    "watcher",
+    POSITION_AT,
+}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: TofaConfigEntry
+) -> dict[str, Any]:
+    """Return diagnostics for a config entry."""
+    data = entry.runtime_data
+    return async_redact_data(
+        {
+            "entry": dict(entry.data),
+            "connected": data.playback.connected,
+            "remote_push": data.playback.remote_push,
+            "sessions": list(data.playback.data.sessions.values()),
+            "remote_devices": list(data.playback.data.devices.values()),
+            "info": data.library.data.info,
+            "libraries": list(data.library.data.libraries.values()),
+            "update_state": data.library.data.update["state"],
+        },
+        TO_REDACT,
+    )
