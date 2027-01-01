@@ -359,8 +359,8 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
                 translation_key="not_controllable",
                 translation_placeholders={"name": self._display_name},
             )
-        # "accepted" means the app has not answered yet. A later failure arrives on
-        # the socket and is logged there.
+        # "accepted" means the app has not answered yet.
+        result = await self.coordinator.command_result(result)
         if result["state"] in ("failed", "expired"):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -480,14 +480,29 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
         media_content_id: str,
         media_image_id: str | None = None,
     ) -> tuple[bytes | None, str | None]:
-        """Return a poster for the media browser."""
+        """Return a picture for the media browser, or else the title's poster."""
         try:
             (media_id,) = browse.split_id(media_content_id)
-            poster = await self._client.poster(media_id, BROWSE_IMAGE_WIDTH)
-        except (TofaError, BrowseError, ValueError) as err:
+        except (BrowseError, ValueError) as err:
+            LOGGER.debug("Could not load a picture: %s", err)
+            return None, None
+        try:
+            if media_image_id and (
+                picture := await self._client.picture(
+                    media_image_id, BROWSE_IMAGE_WIDTH
+                )
+            ):
+                return picture
+        except TofaError as err:
+            LOGGER.debug("Could not load a picture: %s", err)
+        try:
+            return await self._client.poster(media_id, BROWSE_IMAGE_WIDTH) or (
+                None,
+                None,
+            )
+        except TofaError as err:
             LOGGER.debug("Could not load a poster: %s", err)
             return None, None
-        return poster or (None, None)
 
     async def async_stop_stream(self, message: str | None = None) -> None:
         """End the stream on the server, with a note for the viewer."""

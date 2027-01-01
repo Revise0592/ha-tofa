@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+import re
 import time
 from typing import Any
 import uuid
@@ -20,6 +21,10 @@ TOKEN_MARGIN = 60
 # Titles to ask for at a time, and to list at most.
 PAGE_SIZE = 200
 MAX_TITLES = 2000
+
+
+# A folder or file name, and never ".." or an address on another host.
+PICTURE_PART = re.compile(r"[\w-][\w.-]*")
 
 
 class TofaError(Exception):
@@ -240,6 +245,24 @@ class TofaClient:
 
     async def poster(self, media_id: str, width: int = 600) -> tuple[bytes, str] | None:
         """Return a title's poster, or None when it has none."""
+        return await self._image(("api", "v1", "artwork", media_id, "poster"), width)
+
+    async def picture(self, path: str, width: int) -> tuple[bytes, str] | None:
+        """Return a season poster or episode still by the path the server gave.
+
+        None for anything but a plain path on the server, as `path` comes back to us
+        in the address of a picture. The API reference does not describe the
+        address. This is how tofa's own web player asks for these pictures.
+        """
+        parts = path.removeprefix("/").removeprefix("cache/").split("/")
+        if any(not PICTURE_PART.fullmatch(part) for part in parts):
+            return None
+        return await self._image(("cache", *parts), width)
+
+    async def _image(
+        self, path: tuple[str, ...], width: int
+    ) -> tuple[bytes, str] | None:
+        """Return an image, or None when the server has none there."""
         # A page of the media browser asks for many posters at once.
         async with self._image_token_lock:
             now = time.monotonic()
@@ -247,7 +270,7 @@ class TofaClient:
                 data = await self._request("GET", "auth", "image-token")
                 self._image_token = data["token"]
                 self._image_token_expires = now + data["expires_in"] - TOKEN_MARGIN
-        url = self._base.joinpath("api", "v1", "artwork", media_id, "poster")
+        url = self._base.joinpath(*path)
         try:
             # The server redirects to the picture, possibly on another host, so the
             # short-lived image token is sent here and never the main one.
@@ -259,6 +282,9 @@ class TofaClient:
                 if response.status in (401, 403):
                     self._image_token = None
                 if response.status != 200:
+                    return None
+                if not response.content_type.startswith("image/"):
+                    # The server answers unknown addresses with its web page.
                     return None
                 return await response.read(), response.content_type
         except (aiohttp.ClientError, TimeoutError) as err:

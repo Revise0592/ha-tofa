@@ -310,10 +310,13 @@ class FakeTofa:
                     "server_id": self.server_id,
                 }
             )
-        if path.startswith("artwork/"):
+        if path.startswith(("artwork/", "/cache/")):
             assert request.query["st"] == "imagetoken"
             assert "Authorization" not in request.headers
-            return web.Response(body=b"poster", content_type="image/webp")
+            if path.endswith("gone.jpg"):
+                return web.Response(text="<html>", content_type="text/html")
+            body = path.rsplit("/", 1)[-1].encode()
+            return web.Response(body=body, content_type="image/webp")
         token = request.headers.get("Authorization", "").removeprefix("Bearer ")
         if token not in (self.key, self.access):
             return self._error(401, "unauthorized")

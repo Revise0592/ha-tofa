@@ -187,3 +187,44 @@ async def test_posters(hass, tofa, ask, hass_client_no_auth) -> None:
     for bad in ("..%2F..%2Fsystem", "x"):
         assert (await client.get(url.replace(SHOW_ID, bad))).status in (400, 404)
     assert len(tofa.requests) == sent
+
+
+async def test_season_and_episode_pictures(
+    tofa, entry, ask, hass_client_no_auth
+) -> None:
+    season = tofa.show["seasons"][1]
+    season["poster_path"] = "images/seasons/one.jpg"
+    season["episodes"][0]["still_path"] = "/cache/images/stills/part-1.jpg"
+    season["episodes"][1]["still_path"] = "images/stills/gone.jpg"
+    client = await hass_client_no_auth()
+
+    async def pictures(answer) -> list[bytes]:
+        urls = [child["thumbnail"] for child in answer["result"]["children"]]
+        return [await (await client.get(url)).read() for url in urls]
+
+    # Without a picture of its own, or when that is gone, it is the show's poster.
+    assert await pictures(await ask("tvshow", SHOW_ID)) == [b"poster", b"one.jpg"]
+    answer = await ask("season", f"{SHOW_ID}/{SEASON_IDS[1]}")
+    assert await pictures(answer) == [b"part-1.jpg", b"poster"]
+    assert ("GET", "/cache/images/stills/part-1.jpg", None) in tofa.requests
+
+    # The address of a picture can not be used to read anything else.
+    url = answer["result"]["children"][0]["thumbnail"].split("&media_image_id=")[0]
+    for bad in (
+        "../api/v1/system/info",
+        "images/../../api/v1/system/info",
+        "..",
+        "http://example.com/a.jpg",
+        "//example.com/a.jpg",
+        "a.jpg?x=1",
+        "%2e%2e/api",
+    ):
+        sent = len(tofa.requests)
+        assert await entry.runtime_data.client.picture(bad, 300) is None
+        assert len(tofa.requests) == sent
+        # Home Assistant turns some of these away before they reach us.
+        answer = await client.get(url, params={"media_image_id": bad})
+        assert answer.status == 400 or await answer.read() == b"poster"
+        assert {path for _, path, _ in tofa.requests[sent:]} <= {
+            f"artwork/{SHOW_ID}/poster"
+        }

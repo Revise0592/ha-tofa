@@ -386,3 +386,48 @@ async def test_diagnostics_and_unload(hass, tofa, entry) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     await wait_for(lambda: not tofa.sockets)
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize("event", ["rc_command_result", "rc_status"])
+@pytest.mark.parametrize("early", [False, True])
+async def test_late_refusal(hass, tofa, entry, event, early) -> None:
+    """The app answers after the server took the command, or just before."""
+    tofa.remotes = [remote(player=playing())]
+    await setup(hass, entry, tofa)
+    coordinator = entry.runtime_data.playback
+    await wait_for(lambda: coordinator.remote_push)
+    tofa.command_state = "accepted"
+    command = {
+        **tofa.record("web", "pause"),
+        "state": "failed",
+        "error_code": "playback_blocked",
+        "message": "Click the page once",
+    }
+    answer: dict = {"type": event, "device_id": "web"}
+    if event == "rc_status":
+        status = remote(player=playing())
+        answer["status"] = {**status, "last_command": command}
+    else:
+        answer["command"] = command
+
+    if early:
+        await tofa.push(answer)
+        await wait_for(lambda: coordinator._results)
+    pause = hass.async_create_task(act(hass, "media_player", "media_pause", WEB))
+    if not early:
+        await wait_for(lambda: coordinator._waiting)
+        await tofa.push(answer)
+    with pytest.raises(HomeAssistantError, match="Click the page once"):
+        await pause
+    assert not coordinator._waiting
+
+
+async def test_app_does_not_answer(hass, tofa, entry, monkeypatch) -> None:
+    monkeypatch.setattr("custom_components.tofa.coordinator.COMMAND_TIMEOUT", 0.05)
+    tofa.remotes = [remote(player=playing())]
+    await setup(hass, entry, tofa)
+    coordinator = entry.runtime_data.playback
+    await wait_for(lambda: coordinator.remote_push)
+    tofa.command_state = "accepted"
+    await act(hass, "media_player", "media_pause", WEB)
+    assert not coordinator._waiting

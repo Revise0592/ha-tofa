@@ -85,8 +85,12 @@ data:
 - **Continue watching** and the libraries you see are those of the account you signed in
   with, whoever uses the player.
 - The list of a library stops at 2000 titles. Search finds the others.
-- Episodes show the poster of their show. tofa's API reference does not say how to get
-  episode pictures.
+- Seasons and episodes show their own picture when your server has one, and otherwise
+  the poster of their show.
+- When an app refuses a command, Home Assistant shows the reason. A browser, for
+  example, may not start playing until you have clicked on its page.
+- tofa decides which apps can be controlled. The web player opened from your server's
+  own address has worked where the one on app.tofa.tv did not.
 
 The logo belongs to tofa and is used with permission.
 

@@ -37,6 +37,9 @@ from .const import (
 # Local field: when the position of a session was last reported.
 POSITION_AT = "_position_at"
 
+# An app gets about 8 seconds to answer a remote command.
+COMMAND_TIMEOUT = 10
+MAX_RESULTS = 20
 type TofaConfigEntry = ConfigEntry[TofaRuntimeData]
 
 
@@ -191,6 +194,41 @@ class TofaPlaybackCoordinator(TofaCoordinator[TofaPlayback]):
         self._library = library
         self._fetch_lock = asyncio.Lock()
         self._replay: list[dict[str, Any]] | None = None
+        # How the latest remote commands ended, and who waits to hear it.
+        self._results: dict[str, dict[str, Any]] = {}
+        self._waiting: dict[str, asyncio.Future[dict[str, Any]]] = {}
+
+    async def command_result(self, command: dict[str, Any]) -> dict[str, Any]:
+        """Wait until the app has answered a command, and return the outcome.
+
+        Return the command as it is when no answer comes, or none can reach us.
+        """
+        command_id = command["command_id"]
+        if command["state"] != "accepted" or not self.remote_push:
+            return command
+        # The answer can overtake the response to our request.
+        if result := self._results.get(command_id):
+            return result
+        future = self._waiting[command_id] = self.hass.loop.create_future()
+        try:
+            async with asyncio.timeout(COMMAND_TIMEOUT):
+                return await future
+        except TimeoutError:
+            return command
+        finally:
+            self._waiting.pop(command_id, None)
+
+    @callback
+    def _command_ended(self, command: dict[str, Any] | None) -> None:
+        """Keep the outcome of a command, and tell who waits for it."""
+        if not command or command["state"] == "accepted":
+            return
+        command_id = command["command_id"]
+        self._results[command_id] = command
+        while len(self._results) > MAX_RESULTS:
+            del self._results[next(iter(self._results))]
+        if (future := self._waiting.get(command_id)) and not future.done():
+            future.set_result(command)
 
     @override
     async def _fetch(self) -> TofaPlayback:
@@ -297,18 +335,14 @@ class TofaPlaybackCoordinator(TofaCoordinator[TofaPlayback]):
                     self._update_mode()
                 return
             case "rc_command_result":
-                result = event.get("command") or {}
-                if result.get("state") in ("failed", "expired"):
-                    LOGGER.warning(
-                        "tofa app did not %s: %s",
-                        result.get("action"),
-                        result.get("message") or result.get("error_code"),
-                    )
+                self._command_ended(event.get("command"))
                 return
             case "rc_snapshot" | "rc_status" if not self.remote_push:
                 self.remote_push = True
                 self._update_mode()
 
+        if event.get("type") == "rc_status":
+            self._command_ended(event["status"].get("last_command"))
         if self._replay is not None:
             self._replay.append(event)
         # No async_set_updated_data here: it restarts the poll timer, and frequent

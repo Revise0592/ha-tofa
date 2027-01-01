@@ -22,8 +22,9 @@ RESUME = "resume"
 
 SEARCH_LIMIT = 50
 
-# Makes the address of a picture from a content type and the id of a title.
-type Picture = Callable[[str, str], str]
+# Makes the address of a picture from a content type, the id of a title, and the
+# server's path of a picture to use instead of the title's poster.
+type Picture = Callable[[str, str, str | None], str]
 
 
 def split_id(content_id: str) -> list[str]:
@@ -171,7 +172,13 @@ async def _show(
 ) -> BrowseMedia:
     show = await client.title(show_id)
     seasons = _seasons(show)
-    poster = picture(MediaType.TVSHOW, show_id) if show.get("poster_path") else None
+
+    def art(path: str | None) -> str | None:
+        """Return a picture of a season or episode, or else the show's poster."""
+        if not path and not show.get("poster_path"):
+            return None
+        return picture(MediaType.TVSHOW, show_id, path)
+
     if season_id is None:
         return BrowseMedia(
             title=show["title"],
@@ -180,13 +187,16 @@ async def _show(
             media_content_id=show_id,
             can_play=True,
             can_expand=True,
-            thumbnail=poster,
+            thumbnail=art(None),
             children_media_class=MediaClass.SEASON,
-            children=[_season(show_id, season, poster) for season in seasons],
+            children=[
+                _season(show_id, season, art(season.get("poster_path")))
+                for season in seasons
+            ],
         )
     for season in seasons:
         if season["id"] == season_id:
-            result = _season(show_id, season, poster)
+            result = _season(show_id, season, art(season.get("poster_path")))
             result.title = f"{show['title']} - {result.title}"
             result.children_media_class = MediaClass.EPISODE
             result.children = [
@@ -197,7 +207,7 @@ async def _show(
                     media_content_id=f"{show_id}/{episode['id']}",
                     can_play=True,
                     can_expand=False,
-                    thumbnail=poster,
+                    thumbnail=art(episode.get("still_path")),
                 )
                 for episode in _episodes(season)
             ]
@@ -255,7 +265,9 @@ def _title(item: dict[str, Any], picture: Picture) -> BrowseMedia:
         media_content_id=item["id"],
         can_play=True,
         can_expand=media_type == MediaType.TVSHOW,
-        thumbnail=picture(media_type, item["id"]) if item.get("poster_path") else None,
+        thumbnail=(
+            picture(media_type, item["id"], None) if item.get("poster_path") else None
+        ),
     )
 
 
@@ -283,7 +295,7 @@ def _started(item: dict[str, Any], picture: Picture) -> BrowseMedia:
         can_play=True,
         can_expand=False,
         thumbnail=(
-            picture(RESUME, item["media_id"]) if item.get("poster_path") else None
+            picture(RESUME, item["media_id"], None) if item.get("poster_path") else None
         ),
     )
 
