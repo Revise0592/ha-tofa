@@ -19,7 +19,16 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
-from .fake_server import KEY, LIBRARY_ID, MEDIA_ID, USER_ID, playing, remote, session
+from .fake_server import (
+    ACCESS,
+    LIBRARY_ID,
+    MEDIA_ID,
+    REFRESH,
+    USER_ID,
+    playing,
+    remote,
+    session,
+)
 
 TV = "media_player.living_room_tv"
 WEB = "media_player.office_browser"
@@ -234,33 +243,34 @@ async def test_remote_controls(hass, tofa, entry) -> None:
     await wait_for(lambda: hass.states.get(WEB).state == "off")
 
 
-async def test_key_without_rights(hass, tofa, entry) -> None:
+async def test_narrow_key(hass, tofa, key_entry) -> None:
     tofa.remotes = [remote(player=playing())]
-    tofa.forbidden = {"remote/devices/web/commands", "system/playback/sessions"}
+    tofa.forbidden = {f"libraries/{LIBRARY_ID}/scan", "system/playback/sessions"}
     tofa.sessions = [session()]
-    tofa.allow_subscribe = False
-    await setup(hass, entry, tofa)
+    await setup(hass, key_entry, tofa)
     # Now-playing alone still counts streams, but cannot tell devices apart.
     assert hass.states.get("sensor.home_active_streams").state == "1"
     assert hass.states.get(TV) is None
+    assert hass.states.get(WEB) is None
     with pytest.raises(HomeAssistantError) as err:
-        await act(hass, "media_player", "media_pause", WEB)
+        await act(hass, "button", "press", "button.home_scan_movies")
     assert err.value.translation_key == "key_not_allowed"
 
 
-@pytest.mark.parametrize(
-    ("allowed", "interval"),
-    [(True, PLAYBACK_INTERVAL_PUSH), (False, PLAYBACK_INTERVAL_POLL)],
-)
-async def test_polls_only_without_push(hass, tofa, entry, allowed, interval) -> None:
-    tofa.allow_subscribe = allowed
+async def test_account_gets_push(hass, tofa, entry) -> None:
     await setup(hass, entry, tofa)
     coordinator = entry.runtime_data.playback
-    if allowed:
-        await wait_for(lambda: coordinator.remote_push)
-    else:
-        await wait_for(lambda: not coordinator._subscribe_remote)
-    assert coordinator.update_interval == interval
+    await wait_for(lambda: coordinator.remote_push)
+    assert coordinator.update_interval == PLAYBACK_INTERVAL_PUSH
+
+
+async def test_key_polls(hass, tofa, key_entry) -> None:
+    await setup(hass, key_entry, tofa)
+    coordinator = key_entry.runtime_data.playback
+    await wait_for(lambda: coordinator.remote_refused)
+    assert coordinator.remote_refused == "No"
+    assert coordinator.connected
+    assert coordinator.update_interval == PLAYBACK_INTERVAL_POLL
 
 
 async def test_reconnects(hass, tofa, entry) -> None:
@@ -288,9 +298,9 @@ async def test_reconnects_when_server_goes_silent(
     await wait_for(lambda: coordinator.connected)
 
 
-async def test_revoked_key(hass, tofa, entry) -> None:
+async def test_revoked_sign_in(hass, tofa, entry) -> None:
     await setup(hass, entry, tofa)
-    tofa.key = "tofa_other"
+    tofa.access = "other"
     await tofa.sockets[0].close()
     await wait_for(lambda: hass.config_entries.flow.async_progress())
     (flow,) = hass.config_entries.flow.async_progress()
@@ -331,7 +341,7 @@ async def test_diagnostics_and_unload(hass, tofa, entry) -> None:
     tofa.sessions = [session(client_ip="203.0.113.9")]
     await setup(hass, entry, tofa)
     text = json.dumps(await async_get_config_entry_diagnostics(hass, entry))
-    for secret in (KEY, tofa.url, "203.0.113.9", "sam", USER_ID):
+    for secret in (ACCESS, REFRESH, tofa.url, "203.0.113.9", "sam", USER_ID):
         assert f'"{secret}"' not in text
     assert await hass.config_entries.async_unload(entry.entry_id)
     await wait_for(lambda: not tofa.sockets)

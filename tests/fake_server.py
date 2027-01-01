@@ -6,6 +6,8 @@ from typing import Any
 from aiohttp import WSMsgType, web
 
 KEY = "tofa_testkey"
+ACCESS = "access-1"
+REFRESH = "refresh-1"
 SERVER_ID = "8b1f6a2e-4c3d-4f7a-9e0b-2d5c8a913f44"
 LIBRARY_ID = "0a0a0a0a-0000-4000-8000-000000000001"
 MEDIA_ID = "7d2b0000-0000-4000-8000-000000000001"
@@ -81,11 +83,17 @@ class FakeTofa:
     def __init__(self) -> None:
         """Start with one library and nothing playing."""
         self.key = KEY
+        self.url = ""
         self.server_id = SERVER_ID
         self.sessions: list[dict] = []
         self.can_pause: set[str] = set()
         self.remotes: list[dict] = []
-        self.allow_subscribe = True
+        self.access = ACCESS
+        self.refresh = REFRESH
+        self.approval = ["authorization_pending"]
+        self.refreshes = 0
+        self.refresh_status = 200
+        self.refresh_gate: asyncio.Event | None = None
         self.answer_pings = True
         self.forbidden: set[str] = set()
         self.command_state = "applied"
@@ -176,6 +184,8 @@ class FakeTofa:
     async def handle(self, request: web.Request) -> web.StreamResponse:
         """Answer one API request."""
         path = request.path.removeprefix("/api/v1/")
+        if path.startswith("/connect/"):
+            return await self._connect(request)
         if path == "ws":
             return await self._socket(request)
         body = await request.json() if request.can_read_body else None
@@ -185,7 +195,7 @@ class FakeTofa:
                 {
                     "claimed": True,
                     "claim_pending": False,
-                    "connect_url": "https://api.tofa.tv",
+                    "connect_url": f"{self.url}/connect",
                     "server_id": self.server_id,
                 }
             )
@@ -193,8 +203,11 @@ class FakeTofa:
             assert request.query["st"] == "imagetoken"
             assert "Authorization" not in request.headers
             return web.Response(body=b"poster", content_type="image/webp")
-        if request.headers.get("Authorization") != f"Bearer {self.key}":
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if token not in (self.key, self.access):
             return self._error(401, "unauthorized")
+        if token == self.key and path.startswith("remote/"):
+            return self._error(403, "forbidden")
         if path in self.forbidden:
             return self._error(403, "forbidden")
         match request.method, path.split("/"):
@@ -230,6 +243,56 @@ class FakeTofa:
                 )
         return self._error(404, "not_found")
 
+    async def _connect(self, request: web.Request) -> web.Response:
+        """Stand in for tofa's sign-in service."""
+        token = {"token_type": "Bearer", "expires_in": 2_592_000}
+        match request.path.split("/")[2:]:
+            case ["device", "code"]:
+                body = await request.json()
+                assert body["server_id"] == self.server_id
+                return web.json_response(
+                    {
+                        "device_code": "secret-device-code",
+                        "user_code": "ABCD-EFGH",
+                        "verification_uri": "https://app.tofa.tv/link",
+                        "verification_uri_complete": "https://app.tofa.tv/link?code=A",
+                        "expires_in": 600,
+                        "interval": 0,
+                    }
+                )
+            case ["device", "token"]:
+                form = await request.post()
+                assert form["device_code"] == "secret-device-code"
+                if self.approval:
+                    error = self.approval.pop(0)
+                    return web.json_response({"error": error}, status=400)
+                return web.json_response(
+                    {
+                        **token,
+                        "access_token": self.access,
+                        "refresh_token": self.refresh,
+                    }
+                )
+            case ["servers", server_id, "device-token", "refresh"]:
+                assert server_id == self.server_id
+                self.refreshes += 1
+                sent = (await request.json())["refresh_token"]
+                if self.refresh_status != 200:
+                    return self._error(self.refresh_status, "no")
+                if sent != self.refresh:
+                    return self._error(401, "token_reused")
+                self.access, self.refresh = "access-2", "refresh-2"
+                if self.refresh_gate:
+                    await self.refresh_gate.wait()
+                return web.json_response(
+                    {
+                        **token,
+                        "access_token": self.access,
+                        "refresh_token": self.refresh,
+                    }
+                )
+        return self._error(404, "not_found")
+
     def record(self, device_id: str, action: str) -> dict:
         """Return the record of a remote command."""
         return {
@@ -252,7 +315,9 @@ class FakeTofa:
     async def _socket(self, request: web.Request) -> web.WebSocketResponse:
         socket = web.WebSocketResponse(autoping=self.answer_pings)
         await socket.prepare(request)
-        if await socket.receive_json() != {"type": "auth", "token": self.key}:
+        auth = await socket.receive_json()
+        assert auth["type"] == "auth"
+        if auth["token"] not in (self.key, self.access):
             await socket.send_json({"error": "unauthorized"})
             await socket.close()
             return socket
@@ -262,13 +327,17 @@ class FakeTofa:
             if message.type is not WSMsgType.TEXT:
                 continue
             if message.json()["type"] == "rc_subscribe_all":
-                if self.allow_subscribe:
+                if auth["token"] != self.key:
                     await socket.send_json(
                         {"type": "rc_snapshot", "devices": self.remotes}
                     )
                 else:
                     await socket.send_json(
-                        {"type": "rc_error", "code": "not_allowed", "message": "no"}
+                        {
+                            "type": "rc_error",
+                            "code": "not_allowed",
+                            "message": "No",
+                        }
                     )
         self.sockets.remove(socket)
         return socket

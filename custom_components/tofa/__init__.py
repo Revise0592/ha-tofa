@@ -1,12 +1,13 @@
 """The tofa integration."""
 
-from homeassistant.const import CONF_API_KEY, CONF_URL, CONF_VERIFY_SSL, Platform
+from homeassistant.const import CONF_URL, CONF_VERIFY_SSL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .api import TofaClient
+from .auth import EntryToken
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import (
     TofaConfigEntry,
@@ -32,7 +33,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TofaConfigEntry) -> bool
     client = TofaClient(
         async_get_clientsession(hass, verify_ssl=entry.data[CONF_VERIFY_SSL]),
         entry.data[CONF_URL],
-        entry.data[CONF_API_KEY],
+        EntryToken(hass, entry),
     )
     library = TofaLibraryCoordinator(hass, entry, client)
     metrics = TofaMetricsCoordinator(hass, entry, client)

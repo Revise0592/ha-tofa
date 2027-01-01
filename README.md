@@ -4,7 +4,7 @@ Connects Home Assistant to your [tofa](https://tofa.tv) media server. Updates ar
 over tofa's live events socket, so players change state right away.
 
 This is an early version. It has been tested against a simulated server built from
-the tofa 0.16.0 API reference.
+the tofa 0.16.0 API reference, and monitoring has been tested on a real 0.16.0 server.
 
 ## What you get
 
@@ -25,22 +25,28 @@ You need Home Assistant 2026.10 or later.
    `https://github.com/Revise0592/ha-tofa` as a custom repository of type
    **Integration**.
 2. Install **tofa** and restart Home Assistant.
-3. In tofa, go to **Admin > Settings > API** and create an API key.
-4. In Home Assistant, go to **Settings > Devices & services > Add integration**,
-   choose **tofa**, and enter the server's address and the key.
+3. Go to **Settings > Devices & services > Add integration** and choose **tofa**.
+4. Choose how to sign in, and enter the server's direct address, such as
+   `http://192.168.1.50:33333`.
 
-Use the server's direct address, such as `http://192.168.1.50:33333`. API keys do not
-work through the tofa relay.
+### Ways to sign in
 
-### Which key access to choose
-
-| Access | Works |
+| Sign in with | Works |
 |---|---|
-| Read only | Sensors, update entity, player state |
-| Read only, can stop streams | The above, and stop, pause and resume of streams |
-| Full | Everything, including remote control and library scans |
+| API key, read only | Sensors, update entity, player state |
+| API key, read only, can stop streams | The above, and stop, pause and resume of streams |
+| API key, full access | The above, and library scans |
+| tofa account | Everything, including remote control |
 
-A full key has the same rights as the admin who made it.
+tofa servers do not accept remote control from API keys, whatever their access. Remote
+control covers seek, volume, next and previous episode, and starting a title.
+
+For an account, Home Assistant shows a code that you approve on tofa's site. Use an
+account that is an admin of the server. Home Assistant then has the same rights on the
+server as that account. A full-access key has the rights of the admin who made it.
+
+Create API keys in tofa under **Admin > Settings > API**. To switch to another way
+later, choose **Reconfigure** in the integration's menu.
 
 ## Examples
 

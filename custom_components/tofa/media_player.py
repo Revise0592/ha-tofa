@@ -118,8 +118,9 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
             name=(
                 remote.get("name")
                 or session.get("device_name")
-                or session.get("device_model")
+                # Not the model: for browsers it has a version, which goes out of date.
                 or session.get("client_name")
+                or session.get("device_model")
                 or (device.name if device else None)
                 or "tofa player"
             ),

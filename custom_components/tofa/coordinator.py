@@ -186,6 +186,7 @@ class TofaPlaybackCoordinator(TofaCoordinator[TofaPlayback]):
         )
         self.connected = False
         self.remote_push = False
+        self.remote_refused: str | None = None
         self._subscribe_remote = True
         self._library = library
         self._fetch_lock = asyncio.Lock()
@@ -290,6 +291,7 @@ class TofaPlaybackCoordinator(TofaCoordinator[TofaPlayback]):
                 return
             case "rc_error":
                 LOGGER.debug("Remote control message refused: %s", event)
+                self.remote_refused = event.get("message") or event.get("code")
                 if event.get("code") in ("not_allowed", "too_many_subscriptions"):
                     self._subscribe_remote = self.remote_push = False
                     self._update_mode()

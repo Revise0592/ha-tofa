@@ -2,7 +2,44 @@
   "config": {
     "step": {
       "user": {
-        "description": "Create an API key in tofa under **Admin > Settings > API**. A read-only key is enough for the sensors. Controlling players and scanning libraries needs a key with full access.",
+        "title": "Connect to tofa",
+        "description": "A tofa account allows full remote control of players. An API key can only monitor, and stop, pause or resume streams.",
+        "menu_options": {
+          "account": "Sign in with a tofa account",
+          "api_key": "Use an API key"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the connection",
+        "description": "A tofa account allows full remote control of players. An API key can only monitor, and stop, pause or resume streams.",
+        "menu_options": {
+          "account": "Sign in with a tofa account",
+          "api_key": "Use an API key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to tofa again",
+        "description": "The server no longer accepts the saved sign-in or API key. A tofa account allows full remote control of players. An API key can only monitor, and stop, pause or resume streams.",
+        "menu_options": {
+          "account": "Sign in with a tofa account",
+          "api_key": "Use an API key"
+        }
+      },
+      "account": {
+        "title": "Sign in with a tofa account",
+        "description": "Use an account that is an admin of the server. Home Assistant gets the same rights on the server as that account.",
+        "data": {
+          "url": "Address",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "The direct address of your server, such as http://192.168.1.50:33333."
+        },
+        "submit": "Continue"
+      },
+      "api_key": {
+        "title": "Use an API key",
+        "description": "Create a key in tofa under **Admin > Settings > API**. Choose **Read only, can stop streams**, or full access to also scan libraries.",
         "data": {
           "url": "Address",
           "api_key": "API key",
@@ -12,64 +49,94 @@
           "url": "The direct address of your server, such as http://192.168.1.50:33333. The tofa relay does not accept API keys.",
           "api_key": "Starts with tofa_ and is shown once when you create it."
         }
-      },
-      "reconfigure": {
-        "data": {
-          "url": "Address",
-          "api_key": "API key",
-          "verify_ssl": "Verify SSL certificate"
-        },
-        "data_description": {
-          "url": "The direct address of your server, such as http://192.168.1.50:33333."
-        }
-      },
-      "reauth_confirm": {
-        "title": "API key no longer works",
-        "description": "The key was revoked or has expired. Create a new one in tofa under **Admin > Settings > API**.",
-        "data": {
-          "api_key": "API key"
-        }
       }
     },
     "error": {
       "cannot_connect": "Could not connect to the server.",
       "invalid_auth": "The server did not accept this key.",
       "invalid_url": "This is not a valid address.",
-      "not_admin": "This key may not read server activity. Use an API key created by a server admin.",
+      "not_admin": "This key may not read server activity. Use one created by a server admin.",
       "not_claimed": "This server is not linked to a tofa account yet. Finish its setup first.",
-      "unknown": "The server gave an unexpected answer. See the log for details."
+      "unknown": "The server gave an unexpected answer. See the log for details.",
+      "sign_in_unavailable": "Could not reach tofa's sign-in service. Try again later."
     },
     "abort": {
       "already_configured": "This server is already set up.",
-      "reauth_successful": "The API key was updated.",
+      "reauth_successful": "Signed in again.",
       "reconfigure_successful": "The connection was updated.",
-      "wrong_server": "This address belongs to a different tofa server."
+      "wrong_server": "This address belongs to a different tofa server.",
+      "cannot_connect": "Could not connect to the server.",
+      "invalid_auth": "The server did not accept the sign-in.",
+      "not_admin": "This account is not an admin of the server.",
+      "code_expired": "The code expired before it was approved. Start again.",
+      "sign_in_denied": "The sign-in was not approved.",
+      "unknown": "The server gave an unexpected answer. See the log for details."
+    },
+    "progress": {
+      "wait_for_approval": "Open {url} and approve Home Assistant. Check that the page shows this code:\n```\n{code}\n```"
     }
   },
   "entity": {
     "button": {
-      "scan_library": { "name": "Scan {library}" }
+      "scan_library": {
+        "name": "Scan {library}"
+      }
     },
     "sensor": {
-      "active_streams": { "name": "Active streams", "unit_of_measurement": "streams" },
-      "cpu": { "name": "CPU usage" },
-      "fullest_disk": { "name": "Fullest disk usage" },
-      "gpu": { "name": "GPU usage" },
-      "library_items": { "name": "{library} items", "unit_of_measurement": "items" },
-      "library_size": { "name": "{library} size" },
-      "memory": { "name": "Memory usage" },
-      "transcodes": { "name": "Transcodes", "unit_of_measurement": "streams" }
+      "active_streams": {
+        "name": "Active streams",
+        "unit_of_measurement": "streams"
+      },
+      "cpu": {
+        "name": "CPU usage"
+      },
+      "fullest_disk": {
+        "name": "Fullest disk usage"
+      },
+      "gpu": {
+        "name": "GPU usage"
+      },
+      "library_items": {
+        "name": "{library} items",
+        "unit_of_measurement": "items"
+      },
+      "library_size": {
+        "name": "{library} size"
+      },
+      "memory": {
+        "name": "Memory usage"
+      },
+      "transcodes": {
+        "name": "Transcodes",
+        "unit_of_measurement": "streams"
+      }
     }
   },
   "exceptions": {
-    "command_failed": { "message": "The tofa app did not do this: {error}" },
-    "invalid_auth": { "message": "The tofa server no longer accepts the API key." },
-    "key_not_allowed": { "message": "The tofa API key is not allowed to do this. Use a key with full access." },
-    "no_stream": { "message": "Nothing is streaming on {name}." },
-    "not_controllable": { "message": "{name} does not accept this command right now." },
-    "request_failed": { "message": "The tofa server refused the request: {error}" },
-    "unsupported_media": { "message": "tofa can't play media of type {media_type}. Use a tofa title, episode or channel id." },
-    "update_failed": { "message": "Could not update from the tofa server: {error}" }
+    "command_failed": {
+      "message": "The tofa app did not do this: {error}"
+    },
+    "invalid_auth": {
+      "message": "The tofa server no longer accepts the saved sign-in or API key."
+    },
+    "key_not_allowed": {
+      "message": "The tofa server does not allow this. Remote control needs a tofa account sign-in, and library scans need an admin account or a full-access key."
+    },
+    "no_stream": {
+      "message": "Nothing is streaming on {name}."
+    },
+    "not_controllable": {
+      "message": "{name} does not accept this command right now."
+    },
+    "request_failed": {
+      "message": "The tofa server refused the request: {error}"
+    },
+    "unsupported_media": {
+      "message": "tofa can't play media of type {media_type}. Use a tofa title, episode or channel id."
+    },
+    "update_failed": {
+      "message": "Could not update from the tofa server: {error}"
+    }
   },
   "services": {
     "stop_stream": {

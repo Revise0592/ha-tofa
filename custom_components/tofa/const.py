@@ -23,5 +23,14 @@ HEALTHY_AFTER = 60
 # tofa "ticks" are 100-nanosecond units.
 TICKS_PER_SECOND = 10_000_000
 
+# Access tokens last 30 days. Refresh well ahead, so that an outage of the sign-in
+# service goes unnoticed, and wait a while after a failure.
+TOKEN_REFRESH_BEFORE = 7 * 24 * 3600
+TOKEN_RETRY_AFTER = 15 * 60
+
+CONF_CONNECT_URL = "connect_url"
+CONF_EXPIRES_AT = "expires_at"
+CONF_REFRESH_TOKEN = "refresh_token"
+
 ATTR_MESSAGE = "message"
 SERVICE_STOP_STREAM = "stop_stream"

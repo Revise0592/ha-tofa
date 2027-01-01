@@ -1,6 +1,6 @@
 """Small async client for the tofa server API."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 import time
 from typing import Any
@@ -32,11 +32,11 @@ class TofaConnectionError(TofaError):
 
 
 class TofaAuthError(TofaError):
-    """The API key is wrong, revoked or expired."""
+    """The API key or token is wrong, revoked or expired."""
 
 
 class TofaForbiddenError(TofaError):
-    """The API key is valid but may not do this."""
+    """The API key or token is valid but may not do this."""
 
 
 def normalize_url(value: str) -> str:
@@ -55,13 +55,18 @@ def normalize_url(value: str) -> str:
 
 
 class TofaClient:
-    """Talk to one tofa server with an API key."""
+    """Talk to one tofa server."""
 
-    def __init__(self, session: aiohttp.ClientSession, url: str, api_key: str) -> None:
-        """Initialize the client."""
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        url: str,
+        token: Callable[[], Awaitable[str]],
+    ) -> None:
+        """Initialize the client. `token` returns an API key or a valid token."""
         self._session = session
         self._base = URL(url)
-        self._api_key = api_key
+        self._token = token
         self._image_token: str | None = None
         self._image_token_expires = 0.0
 
@@ -75,7 +80,7 @@ class TofaClient:
     ) -> Any:
         """Call an endpoint and return its decoded JSON body."""
         url = self._base.joinpath("api", "v1", *path)
-        headers = {"Authorization": f"Bearer {self._api_key}"} if auth else {}
+        headers = {"Authorization": f"Bearer {await self._token()}"} if auth else {}
         try:
             async with self._session.request(
                 method, url, headers=headers, timeout=REQUEST_TIMEOUT, **kwargs
@@ -203,7 +208,7 @@ class TofaClient:
         url = self._base.joinpath("api", "v1", "artwork", media_id, "poster")
         try:
             # The server redirects to the picture, possibly on another host, so the
-            # short-lived image token is sent here and never the API key.
+            # short-lived image token is sent here and never the main one.
             async with self._session.get(
                 url,
                 params={"st": self._image_token, "w": "600"},
@@ -222,6 +227,7 @@ class TofaClient:
     async def connect_events(self) -> AsyncIterator[aiohttp.ClientWebSocketResponse]:
         """Open the live events socket and sign in."""
         url = self._base.joinpath("api", "v1", "ws")
+        token = await self._token()
         try:
             socket = await self._session.ws_connect(
                 url, heartbeat=SOCKET_HEARTBEAT, max_msg_size=0
@@ -229,15 +235,16 @@ class TofaClient:
         except (aiohttp.ClientError, TimeoutError) as err:
             raise TofaConnectionError(f"{type(err).__name__}: {err}") from err
         try:
-            await self._sign_in(socket)
+            await self._sign_in(socket, token)
             yield socket
         finally:
             await socket.close()
 
-    async def _sign_in(self, socket: aiohttp.ClientWebSocketResponse) -> None:
+    @staticmethod
+    async def _sign_in(socket: aiohttp.ClientWebSocketResponse, token: str) -> None:
         """Authenticate a socket that was just opened."""
         try:
-            await socket.send_json({"type": "auth", "token": self._api_key})
+            await socket.send_json({"type": "auth", "token": token})
             reply = await socket.receive_json(timeout=SOCKET_AUTH_TIMEOUT)
         except (aiohttp.ClientError, OSError, TypeError, ValueError) as err:
             # receive_json raises TypeError when the socket closes instead.
@@ -246,7 +253,7 @@ class TofaClient:
             return
         error = str(reply.get("error", "no auth_ok"))
         if error == "unauthorized":
-            raise TofaAuthError("The live events socket refused the key")
+            raise TofaAuthError("The live events socket refused the token")
         raise TofaConnectionError(f"Live events sign-in failed: {error}")
 
 

@@ -3,13 +3,14 @@
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.const import CONF_API_KEY, CONF_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
 
 from .coordinator import POSITION_AT, TofaConfigEntry
 
 TO_REDACT = {
     CONF_API_KEY,
+    CONF_TOKEN,
     CONF_URL,
     "avatar_image_url",
     "avatar_ref",
@@ -40,6 +41,7 @@ async def async_get_config_entry_diagnostics(
             "entry": dict(entry.data),
             "connected": data.playback.connected,
             "remote_push": data.playback.remote_push,
+            "remote_refused": data.playback.remote_refused,
             "sessions": list(data.playback.data.sessions.values()),
             "remote_devices": list(data.playback.data.devices.values()),
             "info": data.library.data.info,
