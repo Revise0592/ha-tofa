@@ -21,6 +21,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .fake_server import (
     ACCESS,
+    FILE_ID,
     LIBRARY_ID,
     MEDIA_ID,
     REFRESH,
@@ -241,6 +242,43 @@ async def test_remote_controls(hass, tofa, entry) -> None:
 
     await tofa.push({"type": "rc_device_offline", "device_id": "web"})
     await wait_for(lambda: hass.states.get(WEB).state == "off")
+
+
+async def test_name_follows_tofa(hass, tofa, entry) -> None:
+    """A device that first only streamed gets its name when its app registers."""
+    tofa.sessions = [session(device_name=None, device_model="Chrome 159")]
+    await setup(hass, entry, tofa)
+    (player,) = hass.states.async_entity_ids("media_player")
+    assert hass.states.get(player).name == "tofa for Apple TV"
+
+    status = remote("tv", name="Chrome on Linux")
+    await tofa.push({"type": "rc_status", "device_id": "tv", "status": status})
+    await wait_for(lambda: hass.states.get(player).name == "Chrome on Linux")
+
+    # It keeps that name when only the session is left, also after a restart.
+    await tofa.push({"type": "rc_snapshot", "devices": []})
+    await wait_for(lambda: not entry.runtime_data.playback.data.devices)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(player).name == "Chrome on Linux"
+
+
+async def test_episode_title(hass, tofa, entry) -> None:
+    report = playing(title="The Expanse", subtitle="S2 E4", media_file_id=FILE_ID)
+    tofa.sessions = [session()]
+    tofa.remotes = [remote("tv", report)]
+    await setup(hass, entry, tofa)
+    (player,) = hass.states.async_entity_ids("media_player")
+
+    def title():
+        return hass.states.get(player).attributes["media_title"]
+
+    assert title() == "The Expanse S02E04"
+    # The next episode: the session list is not there yet.
+    report = {**report, "subtitle": "S2 E5", "media_file_id": MEDIA_ID}
+    status = remote("tv", report)
+    await tofa.push({"type": "rc_status", "device_id": "tv", "status": status})
+    await wait_for(lambda: title() == "The Expanse - S2 E5")
 
 
 async def test_narrow_key(hass, tofa, key_entry) -> None:

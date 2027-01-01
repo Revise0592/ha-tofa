@@ -117,11 +117,12 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
             manufacturer=MANUFACTURER,
             name=(
                 remote.get("name")
+                # A session may name the device differently, so keep the known name.
+                or (device.name if device else None)
                 or session.get("device_name")
                 # Not the model: for browsers it has a version, which goes out of date.
                 or session.get("client_name")
                 or session.get("device_model")
-                or (device.name if device else None)
                 or "tofa player"
             ),
             model=(
@@ -132,6 +133,15 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
             ),
             via_device_id=entry.runtime_data.server_device_id,
         )
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Follow the name tofa gives the device, which can arrive later."""
+        name = (self._remote or {}).get("device", {}).get("name")
+        if name and (device := self.device_entry) and device.name != name:
+            dr.async_get(self.hass).async_update_device(device.id, name=name)
+        super()._handle_coordinator_update()
 
     @property
     def _remote(self) -> dict[str, Any] | None:
@@ -220,11 +230,19 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
     @property
     @override
     def media_title(self) -> str | None:
-        return (
-            self._live.get("programme_title")
-            or (self._player or {}).get("title")
-            or (self._session or {}).get("media_title")
-        )
+        if title := self._live.get("programme_title"):
+            return title
+        player, session = self._player or {}, self._session or {}
+        # For an episode the app reports the show and "S2 E2". The session has the full
+        # title, but can still be about the previous episode.
+        if player.get("title") and (
+            not session.get("media_title")
+            or player.get("media_file_id") != session.get("media_file_id")
+        ):
+            return " - ".join(
+                part for part in (player["title"], player.get("subtitle")) if part
+            )
+        return session.get("media_title")
 
     @property
     @override
@@ -343,7 +361,8 @@ class TofaPlayer(CoordinatorEntity[TofaPlaybackCoordinator], MediaPlayerEntity):
 
     @property
     def _display_name(self) -> str:
-        return str((self._attr_device_info or {}).get("name"))
+        device = self.device_entry
+        return (device and (device.name_by_user or device.name)) or "tofa player"
 
     @override
     async def async_media_play(self) -> None:
