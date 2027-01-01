@@ -89,8 +89,9 @@ data:
   the poster of their show.
 - When an app refuses a command, Home Assistant shows the reason. A browser, for
   example, may not start playing until you have clicked on its page.
-- tofa decides which apps can be controlled. The web player opened from your server's
-  own address has worked where the one on app.tofa.tv did not.
+- tofa's web player can only be controlled while its tab is visible. Behind another tab
+  it shows as off, unless it is streaming, and then you can only stop it. If it stays
+  off while you can see it, reload the page.
 
 The logo belongs to tofa and is used with permission.
 
