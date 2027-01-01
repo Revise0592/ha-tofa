@@ -156,6 +156,11 @@ The integration is provided as is, without warranty of any kind. You use it at y
 risk. It can stop streams and start library scans, and it stores a sign-in or API key
 for your server in Home Assistant.
 
+## Licence
+
+The code is available under the [MIT licence](LICENSE). The licence does not cover the
+tofa name and logo, or tofa's API reference in `docs`, which belong to their owner.
+
 ## Development
 
 ```bash
