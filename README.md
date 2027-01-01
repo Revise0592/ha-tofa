@@ -28,6 +28,8 @@
 - **Media browsing and search** of your libraries, with pictures. Pick a film or episode
   and it plays on that device. A show or season plays its next episode, and **Continue
   watching** picks up where you stopped.
+- **Audio track and subtitle choices** for each app that lets Home Assistant control
+  them. You can use them while something with tracks to choose from is playing.
 - **Server sensors** for active streams, transcodes, CPU, memory, GPU, the fullest disk,
   and the number of items and size of each library.
 - **A scan button** for each library.
@@ -65,7 +67,8 @@ version and tofa's web player. Other apps, such as those on TVs, are less tested
 | tofa account | Everything, including remote control |
 
 tofa servers do not accept remote control from API keys, whatever their access. Remote
-control covers seek, volume, next and previous episode, and starting a title.
+control covers seek, volume, next and previous episode, audio and subtitle tracks, and
+starting a title.
 
 For an account, Home Assistant shows a code that you approve on tofa's site. Use an
 account that is an admin of the server. Home Assistant then has the same rights on the
@@ -98,6 +101,16 @@ data:
   media:
     media_content_type: movie
     media_content_id: 7d2b0000-0000-4000-8000-000000000001
+```
+
+Turn subtitles off. To turn them on, use the name of the track as `option`:
+
+```yaml
+action: select.select_option
+target:
+  entity_id: select.office_browser_subtitles
+data:
+  option: "off"
 ```
 
 ## Limits and troubleshooting

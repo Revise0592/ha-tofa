@@ -3,6 +3,13 @@
     "button": {
       "scan_library": { "default": "mdi:folder-search" }
     },
+    "select": {
+      "audio_track": { "default": "mdi:volume-source" },
+      "subtitles": {
+        "default": "mdi:subtitles",
+        "state": { "off": "mdi:subtitles-outline" }
+      }
+    },
     "sensor": {
       "active_streams": { "default": "mdi:play-network" },
       "cpu": { "default": "mdi:cpu-64-bit" },

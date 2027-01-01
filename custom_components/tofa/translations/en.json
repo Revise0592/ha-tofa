@@ -82,6 +82,17 @@
         "name": "Scan {library}"
       }
     },
+    "select": {
+      "audio_track": {
+        "name": "Audio track"
+      },
+      "subtitles": {
+        "name": "Subtitles",
+        "state": {
+          "off": "Off"
+        }
+      }
+    },
     "sensor": {
       "active_streams": {
         "name": "Active streams",
