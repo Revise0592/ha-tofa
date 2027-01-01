@@ -6,8 +6,8 @@ Connects Home Assistant to your [tofa](https://tofa.tv) media server. Updates ar
 over tofa's live events socket, so players change state right away.
 
 This is an early version. It has been tested against a simulated server built from
-the tofa 0.16.0 API reference. Monitoring, pause, resume and seek have also been
-tested on a real 0.16.0 server with tofa's web player.
+the tofa 0.16.0 API reference. Monitoring, pause, resume, seek, browsing, search and
+playing a title have also been tested on a real 0.16.0 server with tofa's web player.
 
 ## What you get
 
@@ -103,3 +103,9 @@ uv pip install --python .venv/bin/python -r requirements_test.txt
 .venv/bin/ruff check .
 .venv/bin/python -m pytest -n auto
 ```
+
+### Release
+
+Raise `version` in `custom_components/tofa/manifest.json` and push to `main`. When the
+checks pass, GitHub publishes a release with that version, and the Marketplace offers it
+as an update. Pushes that leave the version alone release nothing.
