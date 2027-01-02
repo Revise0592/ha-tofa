@@ -23,6 +23,7 @@ from .coordinator import (
     TofaPlaybackCoordinator,
 )
 from .entity import TofaServerEntity
+from .gpu import gpu_cards, gpu_usage
 
 PARALLEL_UPDATES = 0
 
@@ -66,6 +67,7 @@ class TofaMetricsSensorDescription(SensorEntityDescription):
     """Describes a sensor about server health."""
 
     value_fn: Callable[[dict[str, Any]], StateType]
+    attributes_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -115,15 +117,6 @@ METRICS_SENSORS = (
             _latest(data, "mem_used"), _latest(data, "mem_total")
         ),
     ),
-    TofaMetricsSensorDescription(
-        key="gpu",
-        translation_key="gpu",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        suggested_display_precision=0,
-        value_fn=lambda data: _latest(data, "gpu_util"),
-    ),
     # With an API key the server leaves out what tells its disks apart, so there is
     # no stable way to have one sensor per disk.
     TofaMetricsSensorDescription(
@@ -138,6 +131,17 @@ METRICS_SENSORS = (
             default=None,
         ),
     ),
+)
+
+GPU_SENSOR = TofaMetricsSensorDescription(
+    key="gpu",
+    translation_key="gpu",
+    native_unit_of_measurement=PERCENTAGE,
+    state_class=SensorStateClass.MEASUREMENT,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    suggested_display_precision=0,
+    value_fn=gpu_usage,
+    attributes_fn=lambda data: {"cards": gpu_cards(data)},
 )
 
 LIBRARY_SENSORS = (
@@ -174,10 +178,24 @@ async def async_setup_entry(
     async_add_entities(
         TofaMetricsSensor(entry, data.metrics, description)
         for description in METRICS_SENSORS
-        # Not every server has a GPU that it can measure.
-        if description.key != "gpu"
-        or _latest(data.metrics.data, "gpu_util") is not None
     )
+
+    gpu_added = False
+
+    @callback
+    def add_gpu() -> None:
+        """Add the GPU sensor at the first reading.
+
+        Not every server has a GPU that it can measure, and one that does may have no
+        reading yet.
+        """
+        nonlocal gpu_added
+        if not gpu_added and gpu_usage(data.metrics.data) is not None:
+            gpu_added = True
+            async_add_entities([TofaMetricsSensor(entry, data.metrics, GPU_SENSOR)])
+
+    add_gpu()
+    entry.async_on_unload(data.metrics.async_add_listener(add_gpu))
 
     known: set[str] = set()
 
@@ -227,6 +245,7 @@ class TofaPlaybackSensor(TofaServerEntity[TofaPlaybackCoordinator], SensorEntity
 class TofaMetricsSensor(TofaServerEntity[TofaMetricsCoordinator], SensorEntity):
     """A sensor about server health."""
 
+    _unrecorded_attributes = frozenset({"cards"})
     entity_description: TofaMetricsSensorDescription
 
     def __init__(
@@ -243,6 +262,13 @@ class TofaMetricsSensor(TofaServerEntity[TofaMetricsCoordinator], SensorEntity):
     @override
     def native_value(self) -> StateType:
         return self.entity_description.value_fn(self.coordinator.data)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.attributes_fn is None:
+            return None
+        return self.entity_description.attributes_fn(self.coordinator.data)
 
 
 class TofaLibrarySensor(TofaServerEntity[TofaLibraryCoordinator], SensorEntity):

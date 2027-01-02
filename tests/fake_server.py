@@ -43,6 +43,27 @@ def session(session_id: str = "s1", device_id: str = "tv", **extra: Any) -> dict
     }
 
 
+def gpu_card(card_id: str = "card0", **busy: float) -> dict[str, Any]:
+    """Return a GPU, with what it does right now."""
+    return {
+        "id": card_id,
+        "name": "Arc A380",
+        "vendor": "intel",
+        "integrated": False,
+        "render_node": "/dev/dri/renderD128",
+        "cuda_index": None,
+        "role": "both",
+        "engines": ["video", "three_d"],
+        "whole_card": ["video", "three_d"],
+        "sources": ["i915_pmu"],
+        "busy": busy,
+        "vram_used": 500,
+        "vram_total": 6000,
+        "temperature": 51.0,
+        "attribution": {"available": False, "gap": None, "by_kind": []},
+    }
+
+
 def remote(
     device_id: str = "web", player: dict | None = None, **device: Any
 ) -> dict[str, Any]:

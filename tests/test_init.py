@@ -26,6 +26,7 @@ from .fake_server import (
     MEDIA_ID,
     REFRESH,
     USER_ID,
+    gpu_card,
     playing,
     remote,
     session,
@@ -81,6 +82,7 @@ def started(session_id="s1", device_id="tv") -> dict:
         ("UpdateStatusResponse", lambda t: t.update),
         ("MetricSample", lambda t: t.metrics()["history"][0]),
         ("DiskUsage", lambda t: t.metrics()["disks"][0]),
+        ("GpuCard", lambda t: gpu_card(video=80.0)),
     ],
 )
 async def test_fake_matches_spec(tofa, schema, make) -> None:
@@ -375,6 +377,80 @@ async def test_remove_device(hass, tofa, entry) -> None:
     await tofa.push({"type": "StreamStopped", "session_id": "s1"})
     await wait_for(lambda: hass.states.get(TV).state == "off")
     assert await async_remove_config_entry_device(hass, entry, tv)
+
+
+def with_gpu(tofa, samples, cards=(), cadence=20) -> None:
+    """Let the server report GPU samples, newest first."""
+    metrics = type(tofa).metrics()
+    base = metrics["history"][0]
+    history = [{**base, "t": 100 - n, **sample} for n, sample in enumerate(samples)]
+    answer = {
+        **metrics,
+        "history": history[::-1],
+        "gpus": list(cards),
+        "cadence_secs": cadence,
+    }
+    tofa.metrics = lambda: answer
+
+
+def busy(card_id="card0", **engines) -> dict:
+    return {"id": card_id, "busy": engines}
+
+
+async def test_gpu_uses_busiest_engine(hass, tofa, entry) -> None:
+    """The overall number can be near zero while the card encodes."""
+    with_gpu(
+        tofa,
+        [
+            {"gpu_util": 0, "gpus": [busy(video=0, overall=1), busy("card1")]},
+            {"gpu_util": 0, "gpus": [busy(video=90, overall=1)]},
+            {"gpu_util": 0, "gpus": [busy(video=60, overall=None)]},
+            # Before the last poll, so it does not count.
+            {"gpu_util": 0, "gpus": [busy(video=100, overall=100)]},
+        ],
+        [gpu_card(video=0.0), gpu_card("card1", three_d=10.0)],
+    )
+    await setup(hass, entry, tofa)
+    state = hass.states.get("sensor.home_gpu_usage")
+    assert float(state.state) == 50
+    first, second = state.attributes["cards"]
+    assert first["engines"] == {"overall": 1, "video": 50}
+    assert (first["vram_used"], first["vram_total"]) == (500, 6000)
+    assert first["temperature"] == 51
+    assert second["engines"] == {}
+
+
+async def test_gpu_without_samples_per_card(hass, tofa, entry) -> None:
+    with_gpu(tofa, [{}], [gpu_card(video=30.0), gpu_card("card1", three_d=10.0)])
+    await setup(hass, entry, tofa)
+    assert float(hass.states.get("sensor.home_gpu_usage").state) == 30
+
+
+async def test_gpu_on_older_server(hass, tofa, entry) -> None:
+    with_gpu(tofa, [{"gpu_util": 10}, {"gpu_util": None}, {"gpu_util": 30}])
+    await setup(hass, entry, tofa)
+    assert float(hass.states.get("sensor.home_gpu_usage").state) == 20
+
+
+async def test_gpu_appears_later(hass, tofa, entry) -> None:
+    """The server may have no reading yet when Home Assistant connects."""
+    with_gpu(tofa, [{"gpu_util": None}])
+    await setup(hass, entry, tofa)
+    assert hass.states.get("sensor.home_gpu_usage") is None
+    for load in (5, 7):
+        with_gpu(tofa, [{"gpu_util": load}])
+        await entry.runtime_data.metrics.async_refresh()
+        await hass.async_block_till_done()
+        assert float(hass.states.get("sensor.home_gpu_usage").state) == load
+
+
+async def test_gpu_in_diagnostics(hass, tofa, entry) -> None:
+    sample = {"gpu_util": 3, "gpus": [busy(video=80)]}
+    with_gpu(tofa, [sample], [gpu_card(video=80.0)])
+    await setup(hass, entry, tofa)
+    gpu = (await async_get_config_entry_diagnostics(hass, entry))["gpu"]
+    assert gpu["gpus"] == [gpu_card(video=80.0)]
+    assert gpu["samples"] == [{"t": 100, "transcodes": 0, **sample}]
 
 
 async def test_diagnostics_and_unload(hass, tofa, entry) -> None:

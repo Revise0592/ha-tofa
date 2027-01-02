@@ -31,7 +31,9 @@
 - **Audio track and subtitle choices** for each app that lets Home Assistant control
   them. You can use them while something with tracks to choose from is playing.
 - **Server sensors** for active streams, transcodes, CPU, memory, GPU, the fullest disk,
-  and the number of items and size of each library.
+  and the number of items and size of each library. The GPU sensor shows the busiest part
+  of the busiest card, such as its video encoder, averaged over the last minute. Its
+  attributes list each card with the load of its parts, memory and temperature.
 - **A scan button** for each library.
 - **An update entity** that shows new tofa server versions. It cannot install them.
 - **The `tofa.stop_stream` action**, which ends a stream with a note for the viewer.
