@@ -7,10 +7,14 @@ from .const import METRICS_INTERVAL
 
 
 def recent_samples(metrics: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the samples taken since about the last poll, newest first."""
-    cadence = metrics.get("cadence_secs") or METRICS_INTERVAL.total_seconds()
-    count = max(1, round(METRICS_INTERVAL.total_seconds() / cadence))
-    return sorted(metrics["history"], key=lambda s: s["t"], reverse=True)[:count]
+    """Return the samples taken since about the last poll, newest first.
+
+    Goes by their time in milliseconds, not by `cadence_secs`: the server takes fewer
+    samples while nobody asks for them.
+    """
+    samples = sorted(metrics["history"], key=lambda s: s["t"], reverse=True)
+    window = METRICS_INTERVAL.total_seconds() * 1000
+    return [sample for sample in samples if sample["t"] > samples[0]["t"] - window]
 
 
 def _mean(values: Iterable[float | None]) -> float | None:
@@ -21,17 +25,23 @@ def _mean(values: Iterable[float | None]) -> float | None:
 def gpu_cards(metrics: dict[str, Any]) -> list[dict[str, Any]]:
     """Return each card with the average load of its engines.
 
-    Transcoding comes in bursts, so one sample says little.
+    Transcoding comes in bursts, so one sample says little. The server's own list of
+    cards is empty at times, also while its samples have them.
     """
-    samples = recent_samples(metrics)
+    details = {card["id"]: card for card in metrics.get("gpus") or []}
+    readings: dict[str, list[dict[str, Any]]] = {}
+    for sample in recent_samples(metrics):
+        for item in sample.get("gpus") or []:
+            readings.setdefault(item["id"], []).append(item)
+    for card_id, card in details.items():
+        readings.setdefault(card_id, [card])
+
+    # Older servers describe one card here, without its id.
+    single = (metrics.get("gpu") or {}) if len(readings) == 1 else {}
     result = []
-    for card in metrics.get("gpus") or []:
-        busy = [
-            item["busy"]
-            for sample in samples
-            for item in sample.get("gpus") or []
-            if item["id"] == card["id"]
-        ] or [card["busy"]]
+    for card_id, items in sorted(readings.items()):
+        card = details.get(card_id, {})
+        busy = [item["busy"] for item in items]
         engines = {
             engine: round(load, 1)
             for engine in sorted({key for item in busy for key in item})
@@ -39,11 +49,11 @@ def gpu_cards(metrics: dict[str, Any]) -> list[dict[str, Any]]:
         }
         result.append(
             {
-                "name": card["name"],
+                "name": card.get("name") or single.get("name"),
                 "engines": engines,
-                "vram_used": card["vram_used"],
-                "vram_total": card["vram_total"],
-                "temperature": card["temperature"],
+                "vram_used": items[0].get("vram_used"),
+                "vram_total": card.get("vram_total") or single.get("mem_total"),
+                "temperature": items[0].get("temperature"),
             }
         )
     return result

@@ -379,22 +379,27 @@ async def test_remove_device(hass, tofa, entry) -> None:
     assert await async_remove_config_entry_device(hass, entry, tv)
 
 
-def with_gpu(tofa, samples, cards=(), cadence=20) -> None:
-    """Let the server report GPU samples, newest first."""
+def with_gpu(tofa, samples, cards=(), gpu=None) -> None:
+    """Let the server report GPU samples, newest first and 20 seconds apart."""
     metrics = type(tofa).metrics()
     base = metrics["history"][0]
-    history = [{**base, "t": 100 - n, **sample} for n, sample in enumerate(samples)]
+    history = [
+        {**base, "t": 100_000 - 20_000 * n, **sample}
+        for n, sample in enumerate(samples)
+    ]
     answer = {
         **metrics,
         "history": history[::-1],
         "gpus": list(cards),
-        "cadence_secs": cadence,
+        "gpu": gpu,
+        # What the server says, also while it takes fewer samples.
+        "cadence_secs": 2,
     }
     tofa.metrics = lambda: answer
 
 
 def busy(card_id="card0", **engines) -> dict:
-    return {"id": card_id, "busy": engines}
+    return {"id": card_id, "busy": engines, "vram_used": 500, "temperature": 51}
 
 
 async def test_gpu_uses_busiest_engine(hass, tofa, entry) -> None:
@@ -418,6 +423,34 @@ async def test_gpu_uses_busiest_engine(hass, tofa, entry) -> None:
     assert (first["vram_used"], first["vram_total"]) == (500, 6000)
     assert first["temperature"] == 51
     assert second["engines"] == {}
+
+
+async def test_gpu_without_card_list(hass, tofa, entry) -> None:
+    """The real server leaves the list empty, and the newest sample too."""
+    with_gpu(
+        tofa,
+        [{"gpu_util": None, "gpus": None}, {"gpus": [busy(video_encode=40)]}],
+        gpu={
+            "source": "nvml",
+            "name": "NVIDIA T600",
+            "utilization": 0,
+            "mem_used": 400,
+            "mem_total": 4000,
+            "temperature": 37,
+        },
+    )
+    await setup(hass, entry, tofa)
+    state = hass.states.get("sensor.home_gpu_usage")
+    assert float(state.state) == 40
+    assert state.attributes["cards"] == [
+        {
+            "name": "NVIDIA T600",
+            "engines": {"video_encode": 40},
+            "vram_used": 500,
+            "vram_total": 4000,
+            "temperature": 51,
+        }
+    ]
 
 
 async def test_gpu_without_samples_per_card(hass, tofa, entry) -> None:
@@ -450,7 +483,7 @@ async def test_gpu_in_diagnostics(hass, tofa, entry) -> None:
     await setup(hass, entry, tofa)
     gpu = (await async_get_config_entry_diagnostics(hass, entry))["gpu"]
     assert gpu["gpus"] == [gpu_card(video=80.0)]
-    assert gpu["samples"] == [{"t": 100, "transcodes": 0, **sample}]
+    assert gpu["samples"] == [{"t": 100_000, "transcodes": 0, **sample}]
 
 
 async def test_diagnostics_and_unload(hass, tofa, entry) -> None:
